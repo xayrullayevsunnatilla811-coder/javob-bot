@@ -64,7 +64,7 @@ async function handle(msg) {
     await tg("sendChatAction", { chat_id: chatId, action: "typing" });
 
     const response = await generateWithRetry({
-      model: "gemini-flash-latest",
+      model: "gemini-flash-lite-latest",
       contents,
       config: { systemInstruction: SYSTEM },
     });
@@ -117,3 +117,4 @@ async function main() {
 }
 
 main();
+
