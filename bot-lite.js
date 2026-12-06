@@ -1,6 +1,6 @@
-// bot-lite.js — Telegram + Gemini boti (faqat @google/genai kerak, Telegram kutubxonasi shart emas)
-// Ishga tushirish: node --env-file=.env bot-lite.js
-// .env faylida: TELEGRAM_TOKEN, GEMINI_API_KEY, OWNER_NAME
+// bot-lite.js (v2) — Telegram + Gemini boti, Gemini band bo'lsa qayta urinadi
+// Mahalliy ishga tushirish: node --env-file=.env bot-lite.js
+// Serverda (Suga) muhit o'zgaruvchilari: TELEGRAM_TOKEN, GEMINI_API_KEY, OWNER_NAME
 
 const { GoogleGenAI } = require("@google/genai");
 
@@ -9,15 +9,18 @@ const GEMINI_KEY = process.env.GEMINI_API_KEY;
 const OWNER = process.env.OWNER_NAME || "egam";
 
 if (!TOKEN || TOKEN === "yangi_token") {
-  console.error("TELEGRAM_TOKEN .env faylda yo'q yoki haqiqiy token yozilmagan.");
+  console.error("TELEGRAM_TOKEN yo'q yoki haqiqiy token yozilmagan.");
   process.exit(1);
 }
 if (!GEMINI_KEY || GEMINI_KEY === "yangi_kalit") {
-  console.error("GEMINI_API_KEY .env faylda yo'q yoki haqiqiy kalit yozilmagan.");
+  console.error("GEMINI_API_KEY yo'q yoki haqiqiy kalit yozilmagan.");
   process.exit(1);
 }
 
-const ai = new GoogleGenAI({ apiKey: GEMINI_KEY, httpOptions:{apiVersion:"v1beta"}});
+const ai = new GoogleGenAI({
+  apiKey: GEMINI_KEY,
+  httpOptions: { apiVersion: "v1beta" },
+});
 const API = `https://api.telegram.org/bot${TOKEN}`;
 
 const SYSTEM = `Sen ${OWNER}ning shaxsiy yordamchisisan va u band bo'lgani uchun uning nomidan javob berasan.
@@ -38,6 +41,20 @@ async function tg(method, body) {
   return res.json();
 }
 
+// Gemini band (503) yoki limit (429) bo'lsa, bir necha marta qayta urinadi
+const isBusy = (err) => /"code":\s*(429|503)/.test(String(err.message));
+
+async function generateWithRetry(params, tries = 4) {
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await ai.models.generateContent(params);
+    } catch (err) {
+      if (!isBusy(err) || i === tries - 1) throw err;
+      await sleep(3000 * (i + 1));
+    }
+  }
+}
+
 async function handle(msg) {
   const chatId = msg.chat.id;
   const previous = history.get(chatId) || [];
@@ -46,7 +63,7 @@ async function handle(msg) {
   try {
     await tg("sendChatAction", { chat_id: chatId, action: "typing" });
 
-    const response = await ai.models.generateContent({
+    const response = await generateWithRetry({
       model: "gemini-flash-latest",
       contents,
       config: { systemInstruction: SYSTEM },
@@ -64,7 +81,9 @@ async function handle(msg) {
     console.error("Xatolik:", err.message);
     await tg("sendMessage", {
       chat_id: chatId,
-      text: "Kechirasiz, hozir javob bera olmayapman.",
+      text: isBusy(err)
+        ? "Hozir Gemini band yoki limitga yetdi. Biroz kutib, qayta yozing."
+        : "Kechirasiz, hozir javob bera olmayapman.",
     });
   }
 }
